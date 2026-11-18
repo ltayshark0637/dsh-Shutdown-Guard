@@ -1989,6 +1989,16 @@ assert.strictEqual(routes.size, 0, 'disposer removes HTTP routes')
     const old = hostRestartPlan({ platform: 'win32', versions: { electron: '30' }, argv: desktopArgv,
       execPath: 'C:\\Program Files\\DeepSeek Harness\\DeepSeek Harness.exe', dataDir: 'C:\\data', pid: 1 })
     assert.strictEqual(old.desktop, true, 'the old shell name is still recognised')
+    // DSH NEXT is a separate product with its own exe name; it runs the harness as
+    // `--expose-internals ... resources/app.asar/lib/host.js`, so a pid + argv
+    // relaunch is just as wrong there as it was on DSH Desktop.
+    const next = hostRestartPlan({ platform: 'win32', versions: { electron: '30' },
+      argv: ['--expose-internals', 'resources/app.asar/lib/host.js'], execPath: 'C:\\Program Files\\DSH NEXT\\DSH NEXT.exe',
+      dataDir: 'C:\\data', pid: 11 })
+    assert.strictEqual(next.desktop, true, 'DSH NEXT is recognised as a desktop shell')
+    assert.ok(next.content.includes('taskkill /IM "DSH NEXT.exe" /T /F'),
+      'the NEXT shell is ended by its own image name')
+    assert.ok(!next.content.includes('taskkill /PID'), 'the NEXT shell is not killed by pid')
     const unknown = hostRestartPlan({ platform: 'win32', versions: { electron: '30' }, argv: desktopArgv,
       execPath: 'C:\\Program Files\\Other\\some.exe', dataDir: 'C:\\data', pid: 4242 })
     assert.strictEqual(unknown.desktop, false, 'an unknown binary is never restarted as a desktop')
