@@ -942,7 +942,19 @@ assert.strictEqual(routes.size, 0, 'disposer removes HTTP routes')
   assert.strictEqual(body.agentRunningTotal, 1, 'the child is counted as running')
   assert.strictEqual(body.runningCount, 0, 'the root is not running')
   assert.strictEqual(spawns.length, beforeSubagent, 'no command is sent while the child runs')
+  // The gate must say why it held: a silent return is indistinguishable from a
+  // broken plugin, and "nothing happened, nothing logged" cost a whole evening.
+  assert.strictEqual(body.lastSkip && body.lastSkip.key, 'skip.agents',
+    'the hold names the running agents instead of returning silently')
+  assert.strictEqual(body.lastSkip.params.n, 1, 'the skip carries the count')
+  assert.ok(Array.isArray(body.agents) && body.agents.length === 2,
+    'the state lists every agent so the user can see who is running')
+  const kidRow = body.agents.find((a) => a.id === 'kid-1')
+  assert.ok(kidRow && kidRow.status === 'running' && kidRow.root === false,
+    'the child appears with its status and is not marked as a root')
+  assert.deepStrictEqual(body.jobs, [], 'no background job is invented')
   calls.push('subagent-blocks-arm-ok')
+  calls.push('agents-skip-reason-ok')
 
   kid.status = 'idle'
   statusHandler({ agent: rootAgent, status: 'idle' })
