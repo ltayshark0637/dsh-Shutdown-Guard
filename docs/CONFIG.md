@@ -317,10 +317,28 @@ POST /config
 | `lastAction.elevated` | bool（可缺省） | 仅当发生了 Linux 上那次 `pkexec` 提权重试时为 `true`；没重试时这个键不出现，不要读成 `false` |
 | `parkedAt` | 数字 \| null | 熔断开始时间（`halted` 才有），见第 2 节 |
 | `shutdownOnHaltEffective` | bool | 见第 2 节的派生规则 |
+| `agents` | 数组 | 宿主实时列表里的 agent，每项 `{ id, name, status, root }`；**只含标识与状态，不含任何对话内容** |
+| `jobs` | 数组 | 后台任务，每项 `{ id, label, status }` |
+
+`agents` 与 `jobs` 是「为什么没执行」的证据；计数（`agentRunningTotal` / `jobsRunning`）仍然保留。
 
 `profiles[]` 里的 `script` / `scriptAck` 是**兼容投影**：按该 profile 的 `scriptId` 从库里取出来拼上，方便设置页渲染单行而不必遍历 `scripts[]`；权威数据在顶层 `scripts[]`。
 
 手动重测入口是 `POST /config {"recheck": true}`：立即重跑一次能力探测并刷新 `actions`，**不做轮询**。
+
+### `lastSkip`：为什么没执行
+
+`/state` 里的 `lastSkip` 回答「上一轮为什么没执行」，其中 `reason` 已经是本地化好的整句：
+
+| key | 含义 |
+| --- | --- |
+| `skip.agents` | 还有 N 个 agent 在运行（含子 agent / teammate），暂不执行，模式保持开启 |
+| `skip.jobs` | 还有 N 个后台任务在运行，暂不执行（模式保持开启） |
+| `skip.errorsSuccess` | 本批次有 N 个会话出错，只在成功时执行（模式保持开启） |
+| `skip.errorsAfk` | 本批次有 N 个会话出错，正在 AFK 恢复，暂不执行（模式保持开启） |
+| `skip.interrupted` | 检测到用户中断，本轮不执行（模式保持开启，下次任务完成后再算） |
+
+后台任务这一类现在按任务**状态**判定：任何把状态改成非运行中的事件都会清掉记录，不会因为只认某两种事件名而永久卡在「还有任务在跑」。
 
 ### `/arm` 的拒绝契约
 

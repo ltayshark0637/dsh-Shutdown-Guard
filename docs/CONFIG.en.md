@@ -317,10 +317,28 @@ Writing the old fields is rejected explicitly rather than quietly ignored — ot
 | `lastAction.elevated` | bool (may be absent) | `true` only when the Linux `pkexec` retry happened; when there was no retry the key is absent — do not read that as `false` |
 | `parkedAt` | number \| null | when the halt started (only for `halted`), see section 2 |
 | `shutdownOnHaltEffective` | bool | the derived rule from section 2 |
+| `agents` | array | agents from the host's live list, each `{ id, name, status, root }`; **identifiers and status only, never any conversation content** |
+| `jobs` | array | background jobs, each `{ id, label, status }` |
+
+`agents` and `jobs` are the evidence behind "why it did not run"; the counts (`agentRunningTotal` / `jobsRunning`) remain.
 
 `script` / `scriptAck` inside `profiles[]` are a **compatibility projection**: filled in from the library by that profile's `scriptId` so the settings page can render one row without walking `scripts[]`. The authoritative data is the top-level `scripts[]`.
 
 The manual re-probe entry point is `POST /config {"recheck": true}`: it reruns capability probing immediately and refreshes `actions`; **no polling**.
+
+### `lastSkip`: why nothing ran
+
+`lastSkip` in `/state` answers "why did the previous round not run"; its `reason` is already a localised sentence:
+
+| key | meaning |
+| --- | --- |
+| `skip.agents` | N agent(s) still running (including sub-agents / teammates) — the action is held, the mode stays on |
+| `skip.jobs` | N background task(s) still running — the action is held (the mode stays on) |
+| `skip.errorsSuccess` | N session(s) failed in this batch — the action runs only on success (the mode stays on) |
+| `skip.errorsAfk` | N session(s) failed in this batch — AFK recovery is running, the action is held (the mode stays on) |
+| `skip.interrupted` | a user interruption was detected — the action is held this round (the mode stays on; the next finished batch counts) |
+
+The background-job case now goes by task **status**: any event that moves a job out of the running state clears the record, instead of only recognising two event names and getting stuck on "there is still a job running" forever.
 
 ### The `/arm` refusal contract
 
