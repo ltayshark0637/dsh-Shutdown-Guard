@@ -267,6 +267,36 @@ assert.strictEqual(body.state, 'countdown', 'settling the last job arms the shut
 assert.strictEqual(body.jobsRunning, 0)
 calls.push('job-settle-arms-ok')
 
+  // 9b. A job can end under a plain `updated` event too: liveness follows the
+  // job status, not the event name. A record left behind here would block every
+  // later countdown forever.
+  await request('POST', '/api/dsh-shutdown-guard/disarm', 'http://localhost:43129')
+  emitJob({ type: 'registered', job: { id: 'bash-2', kind: 'bash', label: 'x', status: 'running' } })
+  await flush()
+  body = JSON.parse((await request('GET', '/api/dsh-shutdown-guard/state')).body)
+  assert.strictEqual(body.jobsRunning, 1, 'a registered job is counted while running')
+  emitJob({ type: 'updated', job: { id: 'bash-2', kind: 'bash', label: 'x', status: 'done' } })
+  await flush()
+  body = JSON.parse((await request('GET', '/api/dsh-shutdown-guard/state')).body)
+  assert.strictEqual(body.jobsRunning, 0, 'a non-running status clears the record')
+  assert.deepStrictEqual(body.jobs, [], 'the stale job is gone from /state.jobs')
+  const beforeArm = new Set(timers.keys())
+  res = await request('POST', '/api/dsh-shutdown-guard/arm', 'http://localhost:43129')
+  assert.strictEqual(res.status, 200, 'a cleared job no longer blocks arming')
+  assert.strictEqual(JSON.parse(res.body).armed, true, 'the arm is accepted')
+  for (const id of newTimers(beforeArm)) {
+    const cb = timers.get(id)
+    timers.delete(id)
+    if (cb) cb()
+  }
+  await flush()
+  body = JSON.parse((await request('GET', '/api/dsh-shutdown-guard/state')).body)
+  assert.strictEqual(body.state, 'countdown', 'the countdown starts after the stale record is gone')
+  calls.push('job-cleared-by-status-ok')
+  // Keep the mode armed for the next scenario: cancelling drops the countdown
+  // but not the switch.
+  await request('POST', '/api/dsh-shutdown-guard/cancel', 'http://localhost:43129')
+
 // 10. a job starting during the countdown drops it but keeps the mode armed,
 // and sends nothing (there is no OS-held timer to undo any more).
 const beforeJobCancel = spawns.length
@@ -2075,6 +2105,17 @@ assert.strictEqual(routes.size, 0, 'disposer removes HTTP routes')
     const cliPlan = hostRestartPlan({ platform: 'win32', versions: {}, argv: ['bin.js', 'web'],
       execPath: 'C:\\node.exe', dataDir: 'C:\\data', pid: 13 })
     assert.ok(!cliPlan.content.includes('helper-start'), 'the CLI helper has no desktop marker')
+    // `echo ...%ERRORLEVEL%>> "log"` is read by cmd as a redirection of handle
+    // 0 and the line silently disappears, so the helper keeps a space before >>.
+    assert.ok(markerPlan.content.includes('echo taskkill exit=%ERRORLEVEL% >>'),
+      'the taskkill exit line is written, not swallowed by a redirection')
+    assert.ok(markerPlan.content.includes('echo start exit=%ERRORLEVEL% >>'),
+      'the start exit line is written, not swallowed by a redirection')
+    assert.ok(!markerPlan.content.includes('%ERRORLEVEL%>>'),
+      'no exit-code echo uses the handle-redirect form')
+    assert.ok(!cliPlan.content.includes('%ERRORLEVEL%>>'),
+      'the CLI helper has the same spacing')
+    calls.push('helper-errorlevel-spacing-ok')
     calls.push('restart-helper-start-marker-ok')
 
     for (const lang of LANGS) {
