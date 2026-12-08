@@ -293,6 +293,17 @@ calls.push('job-settle-arms-ok')
   body = JSON.parse((await request('GET', '/api/dsh-shutdown-guard/state')).body)
   assert.strictEqual(body.state, 'countdown', 'the countdown starts after the stale record is gone')
   calls.push('job-cleared-by-status-ok')
+
+  // 9c. A nameless registration is not a job. `''` passed the `typeof === 'string'`
+  // check and produced a record no terminal event could ever match, so the guard
+  // reported one background task forever and refused every arming (DSH NEXT,
+  // 2026-12-09). It must be ignored at the door.
+  emitJob({ type: 'registered', job: { id: '', kind: 'bash', label: '', status: 'running' } })
+  await flush()
+  body = JSON.parse((await request('GET', '/api/dsh-shutdown-guard/state')).body)
+  assert.strictEqual(body.jobsRunning, 0, 'a job without an id is not counted')
+  assert.deepStrictEqual(body.jobs, [], 'a job without an id never enters /state.jobs')
+  calls.push('job-without-id-ignored-ok')
   // Keep the mode armed for the next scenario: cancelling drops the countdown
   // but not the switch.
   await request('POST', '/api/dsh-shutdown-guard/cancel', 'http://localhost:43129')
@@ -994,6 +1005,25 @@ assert.strictEqual(routes.size, 0, 'disposer removes HTTP routes')
   assert.strictEqual(body.state, 'countdown', 'the countdown starts once every agent is idle')
   assert.strictEqual(spawns.length, beforeSubagent, 'the countdown itself sends nothing')
   calls.push('subagent-idle-allows-arm-ok')
+
+  // 30c. This host also reports an anonymous entry with no id whose status never
+  // leaves `running`. Counting it meant every arming was refused on an idle
+  // machine (DSH NEXT, 2026-12-09). An entry that cannot be named is not evidence
+  // of work; it stays visible in /state.agents but must not hold the countdown.
+  agents.list = () => [...rootsValue, { status: 'running', sessionId: 'anon' }]
+  await request('POST', '/api/dsh-shutdown-guard/cancel', 'http://127.0.0.1:43129')
+  await flush()
+  const anonTimers = new Set(timers.keys())
+  res = await request('POST', '/api/dsh-shutdown-guard/arm', 'http://127.0.0.1:43129')
+  assert.strictEqual(res.status, 200, 'an anonymous running entry does not refuse arming')
+  for (const id of newTimers(anonTimers)) fireTimer(id)
+  await flush()
+  body = JSON.parse((await request('GET', '/api/dsh-shutdown-guard/state')).body)
+  assert.strictEqual(body.agentRunningTotal, 0, 'an entry without an id is not counted as running')
+  assert.strictEqual(body.agents.length, 2, 'it is still listed, so the user can see it')
+  assert.strictEqual(body.state, 'countdown', 'the countdown starts despite the nameless entry')
+  calls.push('nameless-agent-ignored-ok')
+  await request('POST', '/api/dsh-shutdown-guard/cancel', 'http://127.0.0.1:43129')
 
   disposeAgents()
   delete agents.list
